@@ -291,8 +291,24 @@ The `Graph` itself provides aggregated progress helpers:
 | Attribute | Type | Description |
 |---|---|---|
 | `g.step` | `str` | Human-readable label of the currently executing node |
-| `g.progress` | `int` | `int(100 * current_node.progress)` |
+| `g.progress` | `float` | Average node progress from 0.0 to 1.0 |
 | `g.finished` | `bool` | `True` once `run()` has returned |
+
+For a stable view of the entire graph, use `Graph.snapshot()`. It returns an
+immutable `GraphProgress` value containing the lifecycle state, elapsed time,
+terminal output count, active step, and copied counters and errors for every
+node:
+
+```python
+snapshot = g.snapshot()
+print(snapshot.status, snapshot.elapsed, snapshot.output_count)
+for node in snapshot.nodes:
+    print(node.label, node.status, node.consumed, node.produced)
+```
+
+After execution, `g.result` returns a `GraphResult` containing the final
+snapshot and terminal output. It is also populated for failed or cancelled
+runs; check `result.succeeded` or `result.progress.status`.
 
 ### Observer (push model)
 
@@ -312,6 +328,9 @@ class LogObserver(GraphObserver):
     def on_node_end(self, node_name, step, node_index, total_nodes):
         print(f"  [{node_index}/{total_nodes}] {step} done")
 
+    def on_progress(self, progress):
+        print(progress.status, progress.output_count)
+
     def on_run_end(self, succeeded, error):
         if succeeded:
             print("Pipeline finished successfully")
@@ -328,10 +347,11 @@ Subclass `GraphObserver` and override **only the methods you need** — every
 method has a no-op default, so partial implementations are safe.
 
 !!! note "Thread safety"
-    In threaded mode (`YIELDGRAPH_THREADED=1`), `on_node_start` and
-    `on_node_end` are called from worker threads.  If your observer
-    touches shared state (e.g. a GUI widget, a database connection), protect
-    it with a lock or dispatch to the main thread.
+    In threaded mode (`YIELDGRAPH_THREADED=1`), `on_node_start`,
+    `on_node_end`, and `on_progress` may be called concurrently from worker
+    threads. If your observer touches shared state (e.g. a GUI widget, a
+    database connection), protect it with a lock or dispatch to the main
+    thread.
 
 ### Polling example
 
@@ -354,7 +374,10 @@ g.add_chain(source, slow_transform)
 def progress_reporter():
     import time
     while not g.finished:
-        print(f"Step: {g.step!r:30s}  progress: {g.progress:3d}%")
+        snapshot = g.snapshot()
+        print(
+            f"Step: {snapshot.step!r:30s}  "
+            f"progress: {snapshot.progress:6.1%}")
         time.sleep(0.05)
 
 reporter = threading.Thread(target=progress_reporter, daemon=True)

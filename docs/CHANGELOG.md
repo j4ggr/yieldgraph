@@ -6,26 +6,53 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ---
 
-- [Changelog](#changelog)
-  - [\[0.5.0\] — 2026-09-04](#050--2026-09-04)
-    - [Added {#added-unreleased}](#added-added-unreleased)
-  - [\[0.4.0\] — 2026-08-19](#040--2026-08-19)
-    - [Added](#added)
-    - [Fixed](#fixed)
-    - [Changed](#changed)
-  - [0.3.0 — 2026-05-05](#030--2026-05-05)
-    - [Added](#added-1)
-  - [0.2.0 — 2026-05-05](#020--2026-05-05)
-    - [Added](#added-2)
-    - [Changed](#changed-1)
-  - [0.1.0 — 2026-05-04](#010--2026-05-04)
-    - [Added](#added-3)
-    - [Changed](#changed-2)
-    - [Fixed](#fixed-1)
+- [0.6.0 — 2026-12-16](#v060)
+  - [Added](#v060-added)
+  - [Changed](#v060-changed)
+- [0.5.0 — 2026-09-04](#v050)
+  - [Added](#v050-added)
+- [0.4.0 — 2026-08-19](#v040)
+  - [Added](#v040-added)
+  - [Fixed](#v040-fixed)
+  - [Changed](#v040-changed)
+- [0.3.0 — 2026-05-05](#v030)
+  - [Added](#v030-added)
+- [0.2.0 — 2026-05-05](#v020)
+  - [Added](#v020-added)
+  - [Changed](#v020-changed)
+- [0.1.0 — 2026-05-04](#v010)
+  - [Added](#v010-added)
+  - [Changed](#v010-changed)
+  - [Fixed](#v010-fixed)
 
-## [0.5.0] — 2026-09-04
+## [0.6.0] — 2026-12-16 {#v060}
 
-### Added {#added-unreleased}
+### Added {#v060-added}
+
+- Added immutable, UI-independent `GraphProgress`, `NodeProgress`,
+  `GraphError`, and `GraphResult` dataclasses for inspecting live and final
+  execution state.
+- Added thread-safe `Graph.snapshot()` polling with lifecycle status, current
+  step, overall progress, terminal output count, per-node counters, timings,
+  and structured node errors.
+- Added `Graph.result`, exposing an immutable final snapshot and output after
+  successful, failed, or cancelled runs.
+- Added `GraphObserver.on_progress(progress)` for push-based status updates.
+  The callback is emitted at run, node, consumed-item, produced-item, and
+  error transitions.
+- Added comprehensive public API docstrings and tests for waiting, running,
+  completed, failed, and cancelled states in sequential and threaded mode.
+
+### Changed {#v060-changed}
+
+- `Graph.succeeded` now returns `False` for cancellation and node-level errors,
+  in addition to graph-level failures.
+- Existing observer callbacks remain backward compatible; progress snapshots
+  are an optional additional callback.
+
+## [0.5.0] — 2026-09-04 {#v050}
+
+### Added {#v050-added}
 
 **Convergent nodes — fan-in / batch aggregation step**
 
@@ -47,9 +74,9 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
   `TestConvergentProcessStreaming` (`test_node.py`), `TestConvergentChain`
   (`test_graph.py`, sequential + threaded end-to-end).
 
-## [0.4.0] — 2026-08-19
+## [0.4.0] — 2026-08-19 {#v040}
 
-### Added
+### Added {#v040-added}
 
 **`Graph.from_chain` — one-step construction for single-chain pipelines** (`315adb2`)
 
@@ -63,7 +90,7 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
   a shortcut for `Graph()` + `add_chain()`; the getting-started guide documents
   the same shortcut (`1b97864`).
 
-### Fixed
+### Fixed {#v040-fixed}
 
 **Identity check in `add_chain`** (`315adb2`)
 
@@ -75,7 +102,7 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
   arrays) whose `__eq__` returns an array instead of a bool.
 - Fixed a module docstring typo in `node.py` ("Edge  ueues" → "Edge queues").
 
-### Changed
+### Changed {#v040-changed}
 
 **Typing and lint cleanup** (`6365176`)
 
@@ -85,9 +112,9 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ---
 
-## [0.3.0] — 2026-05-05
+## [0.3.0] — 2026-05-05 {#v030}
 
-### Added
+### Added {#v030-added}
 
 **`GraphObserver` — push-model callback interface** (`db61b14`)
 
@@ -112,9 +139,9 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ---
 
-## [0.2.0] — 2026-05-05
+## [0.2.0] — 2026-05-05 {#v020}
 
-### Added
+### Added {#v020-added}
 
 **`ENV` — live boolean properties** (`8d3c2de`, `201a3a7`)
 
@@ -152,7 +179,7 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
   `YIELDGRAPH_THREADED=1` workaround, and an `asyncio.run_in_executor` hint for
   callers already inside an event loop.
 
-### Changed
+### Changed {#v020-changed}
 
 - `_ENV_` converted from a `@dataclass(frozen=True)` of string constants to a
   plain class with `@property` accessors. All properties read `os.environ` on
@@ -178,12 +205,12 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ---
 
-## [0.1.0] — 2026-05-04
+## [0.1.0] — 2026-05-04 {#v010}
 
 First public release. The library was extracted from a monolithic `main.py` and
 restructured as an installable package under `src/yieldgraph/`.
 
-### Added
+### Added {#v010-added}
 
 **Core library**
 
@@ -249,7 +276,7 @@ restructured as an installable package under `src/yieldgraph/`.
 - CI workflow (`.github/workflows/ci.yml`) — runs pytest and deploys docs to
   GitHub Pages on every push to `main`.
 
-### Changed
+### Changed {#v010-changed}
 
 - Restructured from a single `main.py` into a proper Python package under
   `src/yieldgraph/` with `__init__.py`, `config.py`, `edge.py`, `job.py`,
@@ -261,7 +288,7 @@ restructured as an installable package under `src/yieldgraph/`.
 - `Node.process` now accepts explicit `edges_in` / `edges_out` lists instead of
   reading from graph-level attributes.
 
-### Fixed
+### Fixed {#v010-fixed}
 
 - `_ensure_tuple` helper extracted from `Node` so it can be tested and used
   independently; fixed edge case where a bare tuple value was double-wrapped.

@@ -180,7 +180,7 @@ if g.succeeded:
 | `g.has_output` | `bool` | Finished and produced at least one row |
 | `g.error` | `str` | Graph-level error description (empty on success) |
 | `g.step` | `str` | Human-readable label of the currently executing node |
-| `g.progress` | `int` | 0–100 % progress of the current node |
+| `g.progress` | `float` | Overall progress fraction from 0.0 to 1.0 |
 | `g.cancelled` | `bool` | Whether the run was cancelled |
 | `g.finished` | `bool` | Whether `run()` has returned |
 | `g.snapshot()` | `GraphProgress` | Immutable live status, counters, timing, and errors |

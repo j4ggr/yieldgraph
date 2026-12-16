@@ -21,6 +21,31 @@ print(g.output)
 
 ---
 
+## Progress snapshots and results
+
+`Graph.snapshot()` provides an immutable, thread-safe representation of live
+execution state. `Graph.result` becomes available after the run and keeps the
+final snapshot together with terminal output.
+
+```python
+from yieldgraph import GraphProgress, GraphResult
+
+progress: GraphProgress = graph.snapshot()
+print(progress.status, progress.progress, progress.output_count)
+
+result: GraphResult | None = graph.result
+```
+
+::: yieldgraph.progress.GraphProgress
+
+::: yieldgraph.progress.NodeProgress
+
+::: yieldgraph.progress.GraphError
+
+::: yieldgraph.progress.GraphResult
+
+---
+
 ## Node
 
 A single processing step managed internally by `Graph`. You rarely instantiate `Node` directly — use `Graph.add_chain` instead. The attributes and properties are useful for inspecting pipeline state during or after a run.
