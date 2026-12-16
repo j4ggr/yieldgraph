@@ -339,7 +339,8 @@ class Job:
         ```
         """
         if not self._label:
-            self._label = ' '.join(s.upper() for s in self.name.split('_'))
+            self._label = ' '.join(
+                token.upper() for token in self.name.split('_') if token)
         return self._label
 
     def __init__(self, function: Callable, label: str = '') -> None:

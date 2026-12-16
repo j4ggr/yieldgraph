@@ -646,6 +646,7 @@ class Graph(LoggingBehavior):
                 convergent=getattr(fn, CONVERGENT_ATTR, False),
             )
             self.nodes[node.name] = node
+            self.labels[node.name] = node._job.label
             if edge_in == attach_to:
                 self.edges[attach_to].append(Edge())
             if node.last:
@@ -862,7 +863,8 @@ class Graph(LoggingBehavior):
         """
         label = self.labels.get(node_name, '')
         if not label:
-            label = ' '.join(n.upper() for n in node_name.split('_'))
+            label = ' '.join(
+                token.upper() for token in node_name.split('_') if token)
         return label
 
     # ------------------------------------------------------------------

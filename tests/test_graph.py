@@ -165,6 +165,15 @@ class TestAddChain:
         g.add_chain(_source_items(1), _double, labels=('Src', 'Dbl'))
         assert g.nodes['source']._job.label == 'Src'
         assert g.nodes['_double']._job.label == 'Dbl'
+        assert g.labels == {'source': 'Src', '_double': 'Dbl'}
+        assert g.snapshot().nodes[0].label == 'Src'
+        assert g._node_label('source') == 'Src'
+
+    def test_derived_labels_available_to_snapshots(self):
+        g = Graph()
+        g.add_chain(_source_items(1), _double)
+        assert g.labels == {'source': 'SOURCE', '_double': 'DOUBLE'}
+        assert g.snapshot().nodes[1].label == 'DOUBLE'
 
 
 # ---------------------------------------------------------------------------

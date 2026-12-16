@@ -146,6 +146,12 @@ class TestJobConstruction:
 
         assert Job(extract).label == 'EXTRACT'
 
+    def test_label_ignores_private_name_separator(self):
+        def _extract():
+            return None
+
+        assert Job(_extract).label == 'EXTRACT'
+
     def test_label_lambda_derived(self):
         job = Job(lambda: None)
         assert job.label == '<LAMBDA>'
