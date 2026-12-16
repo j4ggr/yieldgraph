@@ -99,6 +99,8 @@ class TestPropertiesPreRun:
         assert snapshot.total_nodes == 2
         assert snapshot.completed_nodes == 0
         assert all(node.status == 'waiting' for node in snapshot.nodes)
+        assert snapshot.error == ''
+        assert snapshot.duration is None
 
 
 # ---------------------------------------------------------------------------
@@ -469,6 +471,7 @@ class TestPropertiesPostRun:
         assert result.progress.duration is not None
         assert result.progress.nodes[-1].consumed == 2
         assert result.progress.nodes[-1].produced == 2
+        assert result.progress.error == ''
 
     def test_snapshot_reports_structured_node_errors(self):
         def explode(value):
@@ -483,7 +486,19 @@ class TestPropertiesPostRun:
         assert snapshot.errors[0].node_name == 'explode'
         assert snapshot.errors[0].exception_type == 'ValueError'
         assert snapshot.errors[0].message == 'bad 1'
+        assert snapshot.error == ''
         assert g.succeeded is False
+        assert g.result is not None
+        assert not g.result.succeeded
+
+    def test_snapshot_reports_graph_level_error(self):
+        g = Graph()
+        g.add_chain(_source_items(1))
+        g.run()
+        g.error = 'storage unavailable'
+        snapshot = g.snapshot()
+        assert snapshot.status == 'failed'
+        assert snapshot.error == 'storage unavailable'
         assert g.result is not None
         assert not g.result.succeeded
 
@@ -763,3 +778,39 @@ class TestGraphObserver:
         assert updates[0][1] == 'running'
         assert updates[-1][1] == 'completed'
         assert updates[-1][3] == 2
+
+    def test_result_is_none_before_run(self):
+        g = Graph()
+        g.add_chain(_source_items(1))
+        assert g.result is None
+
+    def test_observer_progress_updates_are_threaded(self):
+        os.environ[ENV.THREADED_KEY] = '1'
+        try:
+            obs = _RecordingObserver()
+            g = Graph()
+            g.add_chain(_source_items(1, 2), _double)
+            g.observer = obs
+            g.run()
+            updates = [
+                call for call in obs.calls if call[0] == 'on_progress']
+            assert updates
+            assert updates[-1][1] == 'completed'
+            assert all(call[3] in (0, 1, 2) for call in updates)
+        finally:
+            os.environ.pop(ENV.THREADED_KEY, None)
+
+    def test_cancelled_result_and_progress_are_consistent(self):
+        def cancel(graph):
+            graph.cancelled = True
+            yield 1
+
+        g = Graph()
+        g.add_chain(cancel, _double)
+        g.run()
+        result = g.result
+        assert result is not None
+        assert result.succeeded is False
+        assert result.progress.status == 'cancelled'
+        assert result.progress.progress == 0.0
+        assert result.progress.completed_nodes == 1

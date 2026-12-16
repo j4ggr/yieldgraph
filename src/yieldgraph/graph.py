@@ -50,9 +50,10 @@ class GraphObserver:
 
     .. note::
         In threaded mode (``YIELDGRAPH_THREADED=1``),
-        :meth:`on_node_start` and :meth:`on_node_end` are called from
-        worker threads.  Ensure your implementation is thread-safe if it
-        touches shared state.
+        :meth:`on_node_start`, :meth:`on_node_end`, and
+        :meth:`on_progress` are called from worker threads. Ensure your
+        implementation is thread-safe and marshal UI updates onto the
+        UI thread.
 
     Examples
     --------
@@ -137,8 +138,19 @@ class GraphObserver:
     def on_progress(self, progress: GraphProgress) -> None:
         """Called whenever the graph publishes a progress snapshot.
 
-        The snapshot is immutable and can be handed to another thread,
-        queue, or UI event loop without exposing mutable graph state.
+        Parameters
+        ----------
+        progress
+            Immutable snapshot of graph and node state at the point of
+            notification. Notifications occur at run start and end,
+            node start and end, and after consumed/produced/error
+            counter changes.
+
+        Notes
+        -----
+        Notifications do not contain live references to graph internals.
+        In threaded mode the callback can run concurrently for different
+        nodes; observers that aggregate state must synchronize access.
         """
 
 
@@ -332,10 +344,10 @@ class Graph(LoggingBehavior):
 
     @property
     def succeeded(self) -> bool:
-        """``True`` if the run completed without errors (read-only).
+        """``True`` if the run completed successfully (read-only).
 
-        Both :attr:`finished` must be ``True`` and :attr:`error` must be
-        empty for this to return ``True``.
+        A successful graph is finished, not cancelled, has no graph-level
+        error, and has no exceptions in any node.
         """
         return (
             self.finished
@@ -422,7 +434,27 @@ class Graph(LoggingBehavior):
         return progress_sum / max(len(self.nodes), 1)
 
     def snapshot(self) -> GraphProgress:
-        """Return an immutable, UI-independent progress snapshot."""
+        """Return an immutable, UI-independent progress snapshot.
+
+        The method is safe to poll while a graph runs, including when
+        :envvar:`YIELDGRAPH_THREADED` enables concurrent nodes. Values
+        are copied while holding the graph's progress lock. Node error
+        objects are converted to :class:`~yieldgraph.progress.GraphError`
+        strings.
+
+        Returns
+        -------
+        GraphProgress
+            Snapshot of lifecycle state, timing, aggregate progress,
+            terminal output count, node counters, and failures.
+
+        Notes
+        -----
+        A snapshot created by a running graph is not a promise that the
+        same state still exists when the caller renders it. This is
+        intentional: subsequent snapshots can be polled or consumed via
+        :meth:`GraphObserver.on_progress`.
+        """
         with self._progress_lock:
             now = monotonic()
             if self.finished:
@@ -492,13 +524,27 @@ class Graph(LoggingBehavior):
                 output_count=output_count,
                 nodes=tuple(nodes),
                 errors=all_errors,
+                error=self.error,
                 started_at=self._started_at,
                 finished_at=self._finished_at,
                 elapsed=elapsed)
 
     @property
     def result(self) -> GraphResult | None:
-        """Immutable final result, or ``None`` before the run finishes."""
+        """Immutable final result (read-only).
+
+        Returns
+        -------
+        GraphResult or None
+            Final snapshot and immutable output after :meth:`run` returns,
+            otherwise ``None``.
+
+        Notes
+        -----
+        A cancelled or failed graph also has a result. Inspect
+        :attr:`GraphResult.succeeded` or the nested progress status to
+        distinguish its outcome.
+        """
         if not self.finished:
             return None
         return GraphResult(
