@@ -183,6 +183,24 @@ if g.succeeded:
 | `g.progress` | `int` | 0–100 % progress of the current node |
 | `g.cancelled` | `bool` | Whether the run was cancelled |
 | `g.finished` | `bool` | Whether `run()` has returned |
+| `g.snapshot()` | `GraphProgress` | Immutable live status, counters, timing, and errors |
+| `g.result` | `GraphResult \| None` | Final snapshot and immutable output |
+
+Snapshots are safe to pass to a UI or another thread without exposing
+mutable graph or node state:
+
+```python
+progress = g.snapshot()
+print(progress.status, progress.output_count, progress.elapsed)
+for node in progress.nodes:
+    print(node.label, node.status, node.consumed, node.produced)
+
+result = g.result  # available after run()
+```
+
+`GraphObserver.on_progress(progress)` receives the same snapshots as
+items are produced and consumed. Existing observer callbacks remain
+unchanged.
 
 ---
 

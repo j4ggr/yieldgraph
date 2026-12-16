@@ -430,6 +430,9 @@ class Node(LoggingBehavior):
 
         finally:
             self.n_consumed += 1
+            notify = getattr(self._graph, '_notify_progress', None)
+            if notify is not None:
+                notify()
 
     def _run_convergent(self, items: list[tuple[Any, ...]]) -> None:
         """Run the job once for an entire drained batch of upstream
@@ -469,6 +472,10 @@ class Node(LoggingBehavior):
             if ENV.LOG_TRACEBACK:
                 self.log_exception(traceback.format_exc(), e)
             self.errors.append(e)
+        finally:
+            notify = getattr(self._graph, '_notify_progress', None)
+            if notify is not None:
+                notify()
 
     def _fan_out(self, output: tuple[Any, ...]) -> None:
         """Push *output* to every outgoing edge and increment 
@@ -490,6 +497,9 @@ class Node(LoggingBehavior):
             edge.put(output)
         self.log_trace(f'Stored output @ node {self}')
         self.n_produced += 1
+        notify = getattr(self._graph, '_notify_progress', None)
+        if notify is not None:
+            notify()
 
     def process_streaming(
             self,

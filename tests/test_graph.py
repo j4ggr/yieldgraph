@@ -91,6 +91,15 @@ class TestPropertiesPreRun:
         g.run()
         assert g.step == 'ETL Prozess Ende'
 
+    def test_snapshot_waiting_before_run(self):
+        g = Graph()
+        g.add_chain(_source_items(1), _double)
+        snapshot = g.snapshot()
+        assert snapshot.status == 'waiting'
+        assert snapshot.total_nodes == 2
+        assert snapshot.completed_nodes == 0
+        assert all(node.status == 'waiting' for node in snapshot.nodes)
+
 
 # ---------------------------------------------------------------------------
 # add_chain
@@ -446,6 +455,38 @@ class TestPropertiesPostRun:
         second = g.output
         assert first is second
 
+    def test_result_contains_immutable_progress_and_output(self):
+        g = Graph()
+        g.add_chain(_source_items(1, 2), _double)
+        g.run()
+        result = g.result
+        assert result is not None
+        assert result.succeeded is True
+        assert result.output == ((2,), (4,))
+        assert result.progress.status == 'completed'
+        assert result.progress.completed_nodes == 2
+        assert result.progress.output_count == 2
+        assert result.progress.duration is not None
+        assert result.progress.nodes[-1].consumed == 2
+        assert result.progress.nodes[-1].produced == 2
+
+    def test_snapshot_reports_structured_node_errors(self):
+        def explode(value):
+            raise ValueError(f'bad {value}')
+
+        g = Graph()
+        g.add_chain(_source_items(1), explode)
+        g.run()
+        snapshot = g.snapshot()
+        assert snapshot.status == 'failed'
+        assert snapshot.nodes[-1].status == 'failed'
+        assert snapshot.errors[0].node_name == 'explode'
+        assert snapshot.errors[0].exception_type == 'ValueError'
+        assert snapshot.errors[0].message == 'bad 1'
+        assert g.succeeded is False
+        assert g.result is not None
+        assert not g.result.succeeded
+
 
 # ---------------------------------------------------------------------------
 # _node_label
@@ -539,6 +580,10 @@ class _RecordingObserver(GraphObserver):
 
     def on_run_end(self, succeeded, error):
         self.calls.append(('on_run_end', succeeded, error))
+
+    def on_progress(self, progress):
+        self.calls.append(('on_progress', progress.status,
+                           progress.current_node, progress.output_count))
 
 
 class TestGraphObserver:
@@ -707,3 +752,14 @@ class TestGraphObserver:
         obs.on_node_end('n', 'N', 1, 3)
         obs.on_run_end(True, '')
         # No exception raised, no return value
+
+    def test_observer_receives_immutable_progress_updates(self):
+        obs = _RecordingObserver()
+        g = Graph()
+        g.add_chain(_source_items(1, 2), _double)
+        g.observer = obs
+        g.run()
+        updates = [call for call in obs.calls if call[0] == 'on_progress']
+        assert updates[0][1] == 'running'
+        assert updates[-1][1] == 'completed'
+        assert updates[-1][3] == 2

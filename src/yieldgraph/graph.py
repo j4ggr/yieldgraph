@@ -32,12 +32,14 @@ print(g.output)   # → [(2,), (4,), (6,)]
 import threading
 from collections import defaultdict
 from collections.abc import Callable
+from time import monotonic
 from typing import Any
 
 from .config import ENV, START_NODE_NAME, LoggingBehavior
 from .edge import Edge
 from .job import CONVERGENT_ATTR
 from .node import Node
+from .progress import GraphError, GraphProgress, GraphResult, NodeProgress
 
 
 class GraphObserver:
@@ -130,6 +132,13 @@ class GraphObserver:
         error : str
             Non-empty error description if the run failed; empty string
             on success.
+        """
+
+    def on_progress(self, progress: GraphProgress) -> None:
+        """Called whenever the graph publishes a progress snapshot.
+
+        The snapshot is immutable and can be handed to another thread,
+        queue, or UI event loop without exposing mutable graph state.
         """
 
 
@@ -279,6 +288,13 @@ class Graph(LoggingBehavior):
         self.error = ''
         self.labels = {}
         self.observer: GraphObserver | None = None
+        self._progress_lock = threading.Lock()
+        self._started_at: float | None = None
+        self._finished_at: float | None = None
+        self._running_nodes: set[str] = set()
+        self._completed_nodes: set[str] = set()
+        self._node_started_at: dict[str, float] = {}
+        self._node_finished_at: dict[str, float] = {}
 
     @classmethod
     def from_chain(
@@ -321,7 +337,11 @@ class Graph(LoggingBehavior):
         Both :attr:`finished` must be ``True`` and :attr:`error` must be
         empty for this to return ``True``.
         """
-        return not bool(self.error) and self.finished
+        return (
+            self.finished
+            and not self.cancelled
+            and not self.error
+            and not any(node.errors for node in self.nodes.values()))
 
     @property
     def has_output(self) -> bool:
@@ -400,6 +420,95 @@ class Graph(LoggingBehavior):
         
         progress_sum = sum(node.progress for node in self.nodes.values())
         return progress_sum / max(len(self.nodes), 1)
+
+    def snapshot(self) -> GraphProgress:
+        """Return an immutable, UI-independent progress snapshot."""
+        with self._progress_lock:
+            now = monotonic()
+            if self.finished:
+                if self.cancelled:
+                    status = 'cancelled'
+                elif self.error or any(n.errors for n in self.nodes.values()):
+                    status = 'failed'
+                else:
+                    status = 'completed'
+            elif self.cancelled:
+                status = 'cancelling'
+            elif self._started_at is None:
+                status = 'waiting'
+            else:
+                status = 'running'
+
+            nodes = []
+            for index, (name, node) in enumerate(
+                    self.nodes.items(), start=1):
+                errors = tuple(
+                    GraphError(name, type(error).__name__, str(error))
+                    for error in list(node.errors))
+                if errors:
+                    node_status = 'failed'
+                elif name in self._completed_nodes:
+                    node_status = 'completed'
+                elif name in self._running_nodes:
+                    node_status = 'running'
+                else:
+                    node_status = 'waiting'
+                started_at = self._node_started_at.get(name)
+                finished_at = self._node_finished_at.get(name)
+                nodes.append(NodeProgress(
+                    name=name,
+                    label=self._node_label(name),
+                    index=index,
+                    status=node_status,
+                    queued=node.n_queued,
+                    consumed=node.n_consumed,
+                    produced=node.n_produced,
+                    progress=node.progress if node_status != 'waiting' else 0.0,
+                    errors=errors,
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    elapsed=max(0.0, (finished_at or now) - started_at)
+                    if started_at is not None else 0.0))
+
+            all_errors = tuple(
+                error for node in nodes for error in node.errors)
+            output_count = sum(
+                node.n_produced for node in self.nodes.values()
+                if node.last)
+            current_node = self._current_node_name if status == 'running' else ''
+            elapsed = (
+                max(0.0, (self._finished_at or now) - self._started_at)
+                if self._started_at is not None else 0.0)
+            return GraphProgress(
+                status=status,
+                step=self._node_label(current_node) if current_node else '',
+                current_node=current_node,
+                completed_nodes=len(self._completed_nodes),
+                total_nodes=len(nodes),
+                progress=(
+                    1.0 if status in ('completed', 'failed')
+                    else 0.0 if status == 'cancelled'
+                    else self.progress),
+                output_count=output_count,
+                nodes=tuple(nodes),
+                errors=all_errors,
+                started_at=self._started_at,
+                finished_at=self._finished_at,
+                elapsed=elapsed)
+
+    @property
+    def result(self) -> GraphResult | None:
+        """Immutable final result, or ``None`` before the run finishes."""
+        if not self.finished:
+            return None
+        return GraphResult(
+            progress=self.snapshot(),
+            output=tuple(tuple(row) for row in self.output))
+
+    def _notify_progress(self) -> None:
+        """Publish a progress snapshot when an observer is configured."""
+        if self.observer is not None:
+            self.observer.on_progress(self.snapshot())
 
     # ------------------------------------------------------------------
     # Public API
@@ -518,7 +627,10 @@ class Graph(LoggingBehavior):
             self._run_threaded()
         else:
             self._run_sequential()
-        self.finished = True
+        with self._progress_lock:
+            self.finished = True
+            self._finished_at = monotonic()
+        self._notify_progress()
         if self.observer is not None:
             self.observer.on_run_end(self.succeeded, self.error)
         self.log_info(
@@ -550,10 +662,12 @@ class Graph(LoggingBehavior):
 
             self._current_node_name = name
             node.reset()
+            self._mark_node_started(name)
             if self.observer is not None:
                 self.observer.on_node_start(
                     name, self._node_label(name), self._node_index, len(self.nodes))
             node.process(edges_in, self.edges[name])
+            self._mark_node_finished(name)
             if self.observer is not None:
                 self.observer.on_node_end(
                     name, self._node_label(name), self._node_index, len(self.nodes))
@@ -610,10 +724,14 @@ class Graph(LoggingBehavior):
                     eo: list[Edge] = edges_out,
                     _name: str = name,
                     _idx: int = i + 1) -> None:
+                with self._progress_lock:
+                    self._current_node_name = _name
                 if self.observer is not None:
                     self.observer.on_node_start(
                         _name, self._node_label(_name), _idx, len(self.nodes))
+                self._mark_node_started(_name)
                 n.process_streaming(ei, eo)
+                self._mark_node_finished(_name)
                 if self.observer is not None:
                     self.observer.on_node_end(
                         _name, self._node_label(_name), _idx, len(self.nodes))
@@ -640,6 +758,13 @@ class Graph(LoggingBehavior):
         self.finished = False
         self.error = ''
         self.cancelled = False
+        with self._progress_lock:
+            self._started_at = monotonic()
+            self._finished_at = None
+            self._running_nodes.clear()
+            self._completed_nodes.clear()
+            self._node_started_at.clear()
+            self._node_finished_at.clear()
         self._threaded = ENV.THREADED
         self._adjust_col_widths()
         self._current_node_name = next(iter(self.nodes.keys())) if self.nodes else ''
@@ -647,6 +772,22 @@ class Graph(LoggingBehavior):
         self.log_info(f'Run ({mode}) following graph\n{self!r}')
         if self.observer is not None:
             self.observer.on_run_start(len(self.nodes))
+        self._notify_progress()
+
+    def _mark_node_started(self, name: str) -> None:
+        """Record and publish the start of a node."""
+        with self._progress_lock:
+            self._running_nodes.add(name)
+            self._node_started_at[name] = monotonic()
+        self._notify_progress()
+
+    def _mark_node_finished(self, name: str) -> None:
+        """Record and publish completion of a node."""
+        with self._progress_lock:
+            self._running_nodes.discard(name)
+            self._completed_nodes.add(name)
+            self._node_finished_at[name] = monotonic()
+        self._notify_progress()
 
     def _adjust_col_widths(self) -> None:
         """Align the ``_col_width`` of all nodes to the longest node 
