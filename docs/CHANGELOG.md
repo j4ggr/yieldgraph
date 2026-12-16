@@ -6,10 +6,11 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ---
 
+- [0.6.1 — 2026-12-16](#v061)
+  - [Fixed](#v061-fixed)
 - [0.6.0 — 2026-12-16](#v060)
   - [Added](#v060-added)
   - [Changed](#v060-changed)
-  - [Fixed](#v060-fixed)
 - [0.5.0 — 2026-09-04](#v050)
   - [Added](#v050-added)
 - [0.4.0 — 2026-08-19](#v040)
@@ -25,6 +26,16 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
   - [Added](#v010-added)
   - [Changed](#v010-changed)
   - [Fixed](#v010-fixed)
+
+## [0.6.1] — 2026-12-16 {#v061}
+
+### Fixed {#v061-fixed}
+
+- Custom and automatically derived node labels are now copied into
+  `Graph.labels`, so `Graph.step`, progress snapshots, and observer updates
+  consistently use the same human-readable text.
+- Automatically derived labels no longer contain a leading space for
+  private-style function names such as `_extract`.
 
 ## [0.6.0] — 2026-12-16 {#v060}
 
@@ -50,14 +61,6 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
   in addition to graph-level failures.
 - Existing observer callbacks remain backward compatible; progress snapshots
   are an optional additional callback.
-
-### Fixed {#v060-fixed}
-
-- Custom and automatically derived node labels are now copied into
-  `Graph.labels`, so `Graph.step`, progress snapshots, and observer updates
-  consistently use the same human-readable text.
-- Automatically derived labels no longer contain a leading space for
-  private-style function names such as `_extract`.
 
 ## [0.5.0] — 2026-09-04 {#v050}
 
