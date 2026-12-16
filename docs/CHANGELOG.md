@@ -7,8 +7,8 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 ---
 
 - [Changelog](#changelog)
-  - [\[Unreleased\]](#unreleased)
-    - [Added](#added-unreleased)
+  - [\[0.5.0\] — 2026-09-04](#050--2026-09-04)
+    - [Added {#added-unreleased}](#added-added-unreleased)
   - [\[0.4.0\] — 2026-08-19](#040--2026-08-19)
     - [Added](#added)
     - [Fixed](#fixed)
@@ -23,7 +23,7 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
     - [Changed](#changed-2)
     - [Fixed](#fixed-1)
 
-## [Unreleased]
+## [0.5.0] — 2026-09-04
 
 ### Added {#added-unreleased}
 
