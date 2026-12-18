@@ -30,16 +30,60 @@ print(g.output)   # → [(2,), (4,), (6,)]
 """
 
 import threading
+import uuid
 from collections import defaultdict
 from collections.abc import Callable
 from time import monotonic
-from typing import Any
+from typing import Any, Protocol
 
 from .config import ENV, START_NODE_NAME, LoggingBehavior
 from .edge import Edge
 from .job import CONVERGENT_ATTR
 from .node import Node
-from .progress import GraphError, GraphProgress, GraphResult, NodeProgress
+from .progress import ArtifactRef, GraphError, GraphProgress, GraphResult, NodeProgress
+
+
+class GraphOutputSink(Protocol):
+    """Protocol for objects that consume terminal graph output.
+
+    Implement :meth:`write` to use an object as the ``output_sink`` of
+    :meth:`Graph.run`. It is called once for every output tuple from a
+    terminal node. The item is passed directly to the sink, so the sink
+    may persist it and release its reference when ``write`` returns.
+
+    A sink may return an :class:`~yieldgraph.progress.ArtifactRef` to
+    include that reference in :attr:`Graph.result`. Other return values
+    are ignored. Exceptions are recorded as errors on the terminal node
+    and cause the graph result to be unsuccessful.
+
+    In threaded mode, ``write`` may be called concurrently by multiple
+    worker threads. Implementations that share mutable state must provide
+    their own synchronization.
+
+    Parameters
+    ----------
+    item
+        Normalized output tuple emitted by the terminal node.
+    node_name
+        Internal name of the terminal node.
+    sequence
+        One-based sequence number assigned to this output in the run.
+        With threaded execution, sequence assignment is synchronized,
+        but callbacks may finish in a different order.
+    run_id
+        Stable identifier shared by all progress and result snapshots
+        for this run.
+    """
+
+    def write(
+            self,
+            item: Any,
+            *,
+            node_name: str,
+            sequence: int,
+            run_id: str,
+            ) -> Any:
+        ...
 
 
 class GraphObserver:
@@ -161,7 +205,10 @@ class Graph(LoggingBehavior):
     Nodes are added via :meth:`add_chain` and executed in insertion
     order by :meth:`run`.  The graph manages all 
     :class:`~yieldgraph.edge.Edge` queues between nodes and exposes the
-    final outputs through :attr:`output`.
+    final outputs through :attr:`output`. Each invocation of
+    :meth:`run` receives a new :attr:`run_id`, also included in
+    :class:`~yieldgraph.progress.GraphProgress` and
+    :class:`~yieldgraph.progress.GraphResult`.
 
     Examples
     --------
@@ -202,6 +249,9 @@ class Graph(LoggingBehavior):
         each node and at the start and end of the whole run.  Assign any
         :class:`GraphObserver` subclass instance before calling
         :meth:`run`.
+    run_id : str
+        Unique identifier for the most recent run. It is empty before the
+        first run and stable across that run's progress snapshots/result.
     """
 
     # --- public state -------------------------------------------------
@@ -211,6 +261,12 @@ class Graph(LoggingBehavior):
 
     Nodes are inserted in the order :meth:`add_chain` is called and
     executed in that same order by :meth:`run`."""
+
+    run_id: str
+    """Identifier for the most recent run, or an empty string before the
+    first run. A run's identifier is shared with its sink calls,
+    :class:`~yieldgraph.progress.GraphProgress` snapshots, and
+    :class:`~yieldgraph.progress.GraphResult`."""
 
     edges: defaultdict[str, list[Edge]]
     """All edge queues, keyed by the name of the *source* node.
@@ -292,6 +348,10 @@ class Graph(LoggingBehavior):
         self.edges = defaultdict(list)
         self.terminal_nodes = []
         self._output = []
+        self._artifact_refs: list[ArtifactRef] = []
+        self._output_sink: Callable[..., Any] | GraphOutputSink | None = None
+        self._terminal_sequence = 0
+        self.run_id = ''
         self._current_node_name = ''
         self._node_index = 0
         self._threaded = False
@@ -357,8 +417,12 @@ class Graph(LoggingBehavior):
 
     @property
     def has_output(self) -> bool:
-        """``True`` if the run finished and produced at least one output
-        item (read-only)."""
+        """Whether retained terminal output is available (read-only).
+
+        This becomes true after terminal output has been collected through
+        :attr:`output`. It remains false when a sink is configured because
+        streamed items are not retained in the graph.
+        """
         return bool(self._output) and self.finished
 
     @property
@@ -369,12 +433,19 @@ class Graph(LoggingBehavior):
 
     @property
     def output(self) -> list[tuple[Any, ...]]:
-        """Flat list of all output tuples from the terminal nodes 
-        (read-only).
+        """Return terminal output tuples, or an empty list when streaming.
 
         Collected lazily on first access after :meth:`run` completes.
-        Each item is a tuple that was yielded by the last node of a 
-        chain.
+        Each item is a normalized tuple emitted by the last node of a
+        chain. Without a sink, values are retained on terminal edges and
+        collected here, preserving the standard ``graph.run().output``
+        workflow.
+
+        If :meth:`run` was called with ``output_sink``, terminal output
+        is sent to the sink instead of being retained and this property
+        returns an empty list. Use :attr:`result` to inspect any
+        :class:`~yieldgraph.progress.ArtifactRef` values returned by the
+        sink.
 
         ```python
         g.run()
@@ -382,6 +453,8 @@ class Graph(LoggingBehavior):
             print(row)
         ```
         """
+        if self._output_sink is not None:
+            return []
         if self._output:
             return self._output
 
@@ -446,7 +519,10 @@ class Graph(LoggingBehavior):
         -------
         GraphProgress
             Snapshot of lifecycle state, timing, aggregate progress,
-            terminal output count, node counters, and failures.
+            terminal output count, node counters, failures, and the
+            current run's ``run_id``. ``output_count`` counts items
+            produced by terminal nodes regardless of whether they are
+            retained in :attr:`output` or streamed to a sink.
 
         Notes
         -----
@@ -527,7 +603,8 @@ class Graph(LoggingBehavior):
                 error=self.error,
                 started_at=self._started_at,
                 finished_at=self._finished_at,
-                elapsed=elapsed)
+                elapsed=elapsed,
+                run_id=self.run_id)
 
     @property
     def result(self) -> GraphResult | None:
@@ -543,13 +620,20 @@ class Graph(LoggingBehavior):
         -----
         A cancelled or failed graph also has a result. Inspect
         :attr:`GraphResult.succeeded` or the nested progress status to
-        distinguish its outcome.
+        distinguish its outcome. Without a sink, ``output`` contains the
+        retained terminal output tuples. With a sink, it contains only
+        :class:`~yieldgraph.progress.ArtifactRef` objects returned by
+        that sink; if it returned none, the result output is empty.
+        ``run_id`` matches the final progress snapshot.
         """
         if not self.finished:
             return None
         return GraphResult(
             progress=self.snapshot(),
-            output=tuple(tuple(row) for row in self.output))
+            output=tuple(
+                tuple(row) for row in self.output
+            ) if self._output_sink is None else tuple(self._artifact_refs),
+            run_id=self.run_id)
 
     def _notify_progress(self) -> None:
         """Publish a progress snapshot when an observer is configured."""
@@ -655,7 +739,10 @@ class Graph(LoggingBehavior):
             self.log_trace(f'Added node {node}')
             edge_in = node.name
 
-    def run(self) -> None:
+    def run(
+            self,
+            output_sink: Callable[..., Any] | GraphOutputSink | None = None,
+            ) -> None:
         """Execute all nodes — sequentially or in parallel threads.
 
         Reads :attr:`ENV.THREADED` to decide the execution mode, then
@@ -663,13 +750,57 @@ class Graph(LoggingBehavior):
         Sets :attr:`finished` to ``True`` when done regardless of
         outcome.
 
+        Parameters
+        ----------
+        output_sink
+            Optional callback or :class:`GraphOutputSink` instance.
+            When omitted or ``None``, terminal output is retained as
+            before and can be collected through :attr:`output`. When a
+            sink is provided, each normalized output tuple from a
+            terminal node is passed to it immediately and is not retained
+            in :attr:`output`. A plain callable is invoked as
+            ``output_sink(item, terminal_node=..., sequence=...,
+            run_id=...)``; an object with a callable ``write`` method is
+            invoked as ``output_sink.write(item, node_name=...,
+            sequence=..., run_id=...)``.
+
+            Return an :class:`~yieldgraph.progress.ArtifactRef` to
+            include it in :attr:`result`; any other return value,
+            including ``None``, is ignored. The sink is responsible for
+            persisting or releasing the item. Its exceptions are handled
+            like terminal-node errors and make the result unsuccessful.
+            In threaded mode, sink calls may happen concurrently.
+
+        Notes
+        -----
+        Each run gets a new stable :attr:`run_id`. That identifier is
+        supplied to the sink and included in progress and result objects.
+        Terminal output counts continue to be reported in progress when
+        streaming is enabled, even though the items are not retained.
+        Cancellation and node or sink failures still result in a final
+        :attr:`result`; inspect its progress status and errors to
+        distinguish those outcomes. Exceptions raised by nodes or sinks
+        are recorded on the node rather than propagated from ``run``.
+
+        Examples
+        --------
+        Stream items to a callback without keeping them in graph output::
+
+            def persist(item, *, terminal_node, sequence, run_id):
+                storage.write(run_id, terminal_node, sequence, item)
+
+            graph.run(output_sink=persist)
+
+        To retain references to persisted items, return an
+        :class:`~yieldgraph.progress.ArtifactRef` from the callback.
+
         Raises
         ------
         Nothing — node-level exceptions are stored in
         :attr:`~yieldgraph.node.Node.errors`.  Graph-level errors are
         recorded in :attr:`error`.
         """
-        self._reset()
+        self._reset(output_sink)
         if self._threaded:
             self._run_threaded()
         else:
@@ -687,6 +818,42 @@ class Graph(LoggingBehavior):
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
+
+    def _emit_terminal(self, item: Any, terminal_node: str) -> None:
+        """Send one terminal output tuple to the configured sink.
+
+        Assigns a synchronized, run-wide sequence number before invoking
+        the callback. Returned :class:`ArtifactRef` values are retained
+        for the final :class:`GraphResult`; other values are ignored.
+        """
+        with self._progress_lock:
+            self._terminal_sequence += 1
+            sequence = self._terminal_sequence
+            sink = self._output_sink
+
+        if sink is None:
+            return
+
+        write = getattr(sink, 'write', None)
+        if callable(write):
+            artifact = write(
+                item,
+                node_name=terminal_node,
+                sequence=sequence,
+                run_id=self.run_id,)
+        elif callable(sink):
+            artifact = sink(
+                item,
+                terminal_node=terminal_node,
+                sequence=sequence,
+                run_id=self.run_id,)
+        else:
+            raise TypeError(
+                'output_sink must be callable or provide a write() method')
+
+        if isinstance(artifact, ArtifactRef):
+            with self._progress_lock:
+                self._artifact_refs.append(artifact)
 
     def _run_sequential(self) -> None:
         """Execute all nodes one at a time in insertion order.
@@ -794,14 +961,22 @@ class Graph(LoggingBehavior):
         for t in threads:
             t.join()
 
-    def _reset(self) -> None:
+    def _reset(
+            self,
+            output_sink: Callable[..., Any] | GraphOutputSink | None = None,
+            ) -> None:
         """Prepare the graph for a new run.
 
         Reads :attr:`ENV.THREADED` to set :attr:`_threaded`, clears
-        cached outputs and flags, aligns node column widths, and sets
-        the current-node cursor.
+        cached output and run counters, assigns the sink, creates a new
+        :attr:`run_id`, aligns node column widths, and sets the
+        current-node cursor.
         """
         self._output = []
+        self._artifact_refs = []
+        self._output_sink = output_sink
+        self._terminal_sequence = 0
+        self.run_id = str(uuid.uuid4())
         self.finished = False
         self.error = ''
         self.cancelled = False

@@ -478,14 +478,15 @@ class Node(LoggingBehavior):
                 notify()
 
     def _fan_out(self, output: tuple[Any, ...]) -> None:
-        """Push *output* to every outgoing edge and increment 
-        :attr:`n_produced`.
+        """Route *output* downstream and increment :attr:`n_produced`.
 
         Uses :meth:`~yieldgraph.edge.Edge.put` which is thread-safe and
         wakes up any consumer blocked in
         :meth:`~yieldgraph.edge.Edge.get`. Works correctly in sequential 
-        mode too (put is equivalent to append plus a no-op notification 
-        when no consumer is waiting).
+        mode too (put is equivalent to append plus a no-op notification
+        when no consumer is waiting). For a terminal node with a graph
+        output sink configured, sends the tuple to that sink instead of
+        storing it on outgoing edges.
 
         Parameters
         ----------
@@ -493,8 +494,14 @@ class Node(LoggingBehavior):
             The normalised output tuple to fan out to all outgoing edges.
         """
         self._last_output = output
-        for edge in self.outputs:
-            edge.put(output)
+        sink = getattr(self._graph, '_output_sink', None)
+        if self.last and sink is not None:
+            emit = getattr(self._graph, '_emit_terminal', None)
+            if emit is not None:
+                emit(output, self.name)
+        else:
+            for edge in self.outputs:
+                edge.put(output)
         self.log_trace(f'Stored output @ node {self}')
         self.n_produced += 1
         notify = getattr(self._graph, '_notify_progress', None)

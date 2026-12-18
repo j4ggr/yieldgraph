@@ -175,9 +175,9 @@ if g.succeeded:
 
 | Expression | Type | Description |
 |---|---|---|
-| `g.output` | `list[tuple]` | All tuples emitted by terminal nodes |
+| `g.output` | `list[tuple]` | Terminal tuples; empty when an output sink is configured |
 | `g.succeeded` | `bool` | Finished without errors |
-| `g.has_output` | `bool` | Finished and produced at least one row |
+| `g.has_output` | `bool` | Finished and has retained terminal output; always false in sink mode |
 | `g.error` | `str` | Graph-level error description (empty on success) |
 | `g.step` | `str` | Human-readable label of the currently executing node |
 | `g.progress` | `float` | Overall progress fraction from 0.0 to 1.0 |
@@ -185,6 +185,26 @@ if g.succeeded:
 | `g.finished` | `bool` | Whether `run()` has returned |
 | `g.snapshot()` | `GraphProgress` | Immutable live status, counters, timing, and errors |
 | `g.result` | `GraphResult \| None` | Final snapshot and immutable output |
+
+Terminal output tuples can be streamed without retaining them in graph
+memory. A callback receives the terminal node name, a one-based sequence
+number, and the stable ID for the current run:
+
+```python
+def persist(item, *, terminal_node, sequence, run_id):
+    storage.write(run_id, terminal_node, sequence, item)
+
+g.run(output_sink=persist)
+assert g.output == []
+```
+
+Sink callbacks may return an `ArtifactRef(kind, uri, ...)`. Returned
+references are collected in `g.result.output`; a callback may return
+`None` (or any non-`ArtifactRef` value) to leave that item out of the
+result. In threaded mode callbacks can run concurrently. YieldGraph treats
+artifact URIs and metadata as opaque application-defined values. The
+`has_output` property only describes retained output and therefore remains
+false when output is streamed.
 
 Snapshots are safe to pass to a UI or another thread without exposing
 mutable graph or node state:

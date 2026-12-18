@@ -4,6 +4,7 @@ import pytest
 from yieldgraph.config import START_NODE_NAME, ENV
 from yieldgraph.edge import Edge
 from yieldgraph.graph import Graph, GraphObserver
+from yieldgraph.progress import ArtifactRef
 from yieldgraph.job import convergent
 
 
@@ -481,6 +482,87 @@ class TestPropertiesPostRun:
         assert result.progress.nodes[-1].consumed == 2
         assert result.progress.nodes[-1].produced == 2
         assert result.progress.error == ''
+        assert result.run_id == g.run_id
+        assert result.progress.run_id == g.run_id
+
+    def test_output_sink_streams_terminal_items_without_retaining_output(self):
+        g = Graph()
+        g.add_chain(_source_items(1, 2), _double)
+        streamed = []
+
+        def sink(item, *, terminal_node, sequence, run_id):
+            streamed.append((item, terminal_node, sequence, run_id))
+
+        g.run(output_sink=sink)
+
+        assert g.output == []
+        assert g.result is not None
+        assert g.result.output == ()
+        assert g.result.progress.output_count == 2
+        assert [row[0] for row in streamed] == [(2,), (4,)]
+        assert [row[1] for row in streamed] == ['_double', '_double']
+        assert [row[2] for row in streamed] == [1, 2]
+        assert all(row[3] == g.run_id for row in streamed)
+
+    def test_output_sink_can_return_artifact_references(self):
+        g = Graph()
+        g.add_chain(_source_items(1, 2))
+
+        def sink(item, *, terminal_node, sequence, run_id):
+            return ArtifactRef(
+                kind='test',
+                uri=f'test://{sequence}',
+                metadata={'terminal_node': terminal_node},
+            )
+
+        g.run(output_sink=sink)
+
+        assert g.output == []
+        assert g.result is not None
+        assert g.result.output == (
+            ArtifactRef(
+                kind='test',
+                uri='test://1',
+                metadata={'terminal_node': 'source'},
+            ),
+            ArtifactRef(
+                kind='test',
+                uri='test://2',
+                metadata={'terminal_node': 'source'},
+            ),
+        )
+
+    def test_output_sink_object_uses_node_name_protocol(self):
+        class Sink:
+            def __init__(self):
+                self.calls = []
+
+            def write(self, item, *, node_name, sequence, run_id):
+                self.calls.append((item, node_name, sequence, run_id))
+
+        g = Graph()
+        sink = Sink()
+        g.add_chain(_source_items(7))
+        g.run(output_sink=sink)
+
+        assert sink.calls == [((7,), 'source', 1, g.run_id)]
+        assert g.output == []
+
+    def test_output_sink_failure_is_reported_as_node_error(self):
+        g = Graph()
+        g.add_chain(_source_items(1))
+
+        def sink(item, *, terminal_node, sequence, run_id):
+            raise RuntimeError('sink unavailable')
+
+        g.run(output_sink=sink)
+
+        assert g.finished is True
+        assert g.succeeded is False
+        assert g.result is not None
+        assert g.result.progress.status == 'failed'
+        assert g.result.progress.errors[0].exception_type == 'RuntimeError'
+        assert g.result.progress.errors[0].message == 'sink unavailable'
 
     def test_snapshot_reports_structured_node_errors(self):
         def explode(value):

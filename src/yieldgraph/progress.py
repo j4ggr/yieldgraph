@@ -3,6 +3,44 @@
 from dataclasses import dataclass
 from typing import Any, Literal
 
+
+@dataclass(frozen=True, slots=True)
+class ArtifactRef:
+    """Neutral reference to an item persisted by an output sink.
+
+    YieldGraph stores and returns these references but does not inspect,
+    validate, or resolve their URI. Applications may use ``uri`` for any
+    addressing scheme, such as a file, database row, object store, or
+    in-memory object.
+
+    Parameters
+    ----------
+    kind
+        Application-defined label describing the referenced artifact.
+    uri
+        Opaque application-defined identifier or location.
+    size_bytes
+        Optional size of the persisted artifact, in bytes.
+    checksum
+        Optional checksum string. Its algorithm and encoding are defined
+        by the application.
+    metadata
+        Optional string-to-string metadata supplied by the application.
+
+    Notes
+    -----
+    The dataclass is frozen, but ``metadata`` is not deep-copied or made
+    immutable. Avoid mutating a metadata dictionary after constructing
+    the reference if stable snapshot contents are required.
+    """
+
+    kind: str
+    uri: str
+    size_bytes: int | None = None
+    checksum: str | None = None
+    metadata: dict[str, str] | None = None
+
+
 GraphStatus = Literal[
     'waiting',
     'running',
@@ -122,7 +160,8 @@ class GraphProgress:
     progress
         Graph-wide progress fraction from 0.0 to 1.0.
     output_count
-        Number of items produced by terminal nodes so far.
+        Number of items produced by terminal nodes so far. This count is
+        independent of whether output is retained or streamed to a sink.
     nodes
         Ordered immutable snapshots for all graph nodes.
     errors
@@ -134,6 +173,10 @@ class GraphProgress:
         occurred.
     elapsed
         Runtime captured when the snapshot was created.
+    run_id
+        Stable identifier for this execution, shared by every snapshot
+        and the final result from the run. It is an empty string before
+        the graph's first run.
 
     Notes
     -----
@@ -155,6 +198,7 @@ class GraphProgress:
     started_at: float | None
     finished_at: float | None
     elapsed: float
+    run_id: str = ''
 
     @property
     def duration(self) -> float | None:
@@ -173,17 +217,23 @@ class GraphResult:
     progress
         Final :class:`GraphProgress` snapshot.
     output
-        Immutable terminal-node output. Each graph output remains a tuple.
+        Immutable sequence of final output values. Without a sink, each
+        value is a terminal output tuple. With a sink, the sequence
+        contains only :class:`ArtifactRef` values returned by the sink;
+        it is empty if the sink returned no references.
+    run_id
+        Stable identifier for the run, matching ``progress.run_id``.
 
     Notes
     -----
-    Output values themselves are not deep-copied. A producer that yields
-    mutable objects retains normal Python mutability; only the surrounding
-    result and output sequence are immutable.
+    Output values and artifact metadata are not deep-copied. A producer
+    that yields mutable objects retains normal Python mutability; only
+    the surrounding result and output sequence are immutable.
     """
 
     progress: GraphProgress
-    output: tuple[tuple[Any, ...], ...]
+    output: tuple[Any, ...]
+    run_id: str = ''
 
     @property
     def succeeded(self) -> bool:
