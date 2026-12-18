@@ -6,6 +6,8 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ---
 
+- [0.7.0 — 2026-12-18](#v070)
+  - [Added](#v070-added)
 - [0.6.1 — 2026-12-16](#v061)
   - [Fixed](#v061-fixed)
 - [0.6.0 — 2026-12-16](#v060)
@@ -26,6 +28,21 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
   - [Added](#v010-added)
   - [Changed](#v010-changed)
   - [Fixed](#v010-fixed)
+
+## [0.7.0] — 2026-12-18 {#v070}
+
+### Added {#v070-added}
+
+- Added optional `Graph.run(output_sink=...)` streaming for terminal output
+  tuples, so applications can persist or release items without accumulating
+  them in `Graph.output`. Sinks may be callbacks or `GraphOutputSink`
+  implementations.
+- Added the neutral `ArtifactRef` type for sink-produced references. A sink
+  can return references to include them in `GraphResult.output`, or return
+  nothing to keep the result output empty.
+- Added a stable `run_id` to each run and its `GraphProgress` and
+  `GraphResult` snapshots. Progress output counts include streamed items,
+  and sink errors are recorded as terminal-node errors.
 
 ## [0.6.1] — 2026-12-16 {#v061}
 

@@ -25,7 +25,10 @@ print(g.output)
 
 `Graph.snapshot()` provides an immutable, thread-safe representation of live
 execution state. `Graph.result` becomes available after the run and keeps the
-final snapshot together with terminal output.
+final snapshot together with terminal output. Pass `output_sink` to
+`Graph.run()` to stream terminal output instead of retaining it in
+`Graph.output`; sinks can return `ArtifactRef` objects to include references
+in the result.
 
 ```python
 from yieldgraph import GraphProgress, GraphResult
@@ -43,6 +46,10 @@ result: GraphResult | None = graph.result
 ::: yieldgraph.progress.GraphError
 
 ::: yieldgraph.progress.GraphResult
+
+::: yieldgraph.progress.ArtifactRef
+
+::: yieldgraph.graph.GraphOutputSink
 
 ---
 

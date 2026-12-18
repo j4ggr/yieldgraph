@@ -60,19 +60,6 @@ class GraphOutputSink(Protocol):
     worker threads. Implementations that share mutable state must provide
     their own synchronization.
 
-    Parameters
-    ----------
-    item
-        Normalized output tuple emitted by the terminal node.
-    node_name
-        Internal name of the terminal node.
-    sequence
-        One-based sequence number assigned to this output in the run.
-        With threaded execution, sequence assignment is synchronized,
-        but callbacks may finish in a different order.
-    run_id
-        Stable identifier shared by all progress and result snapshots
-        for this run.
     """
 
     def write(
@@ -83,6 +70,22 @@ class GraphOutputSink(Protocol):
             sequence: int,
             run_id: str,
             ) -> Any:
+        """Consume one terminal output tuple.
+
+        Parameters
+        ----------
+        item
+            Normalized output tuple emitted by the terminal node.
+        node_name
+            Internal name of the terminal node.
+        sequence
+            One-based sequence number assigned to this output in the run.
+            With threaded execution, sequence assignment is synchronized,
+            but callbacks may finish in a different order.
+        run_id
+            Stable identifier shared by all progress and result snapshots
+            for this run.
+        """
         ...
 
 
